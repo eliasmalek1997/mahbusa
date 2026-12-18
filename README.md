@@ -1,6 +1,9 @@
 # Mahbusa
 
-Play Lebanese backgammon (Mahbusa) together from anywhere — no sign-up required.
+Play Lebanese backgammon (Mahbusa) — and the Lebanese rummy card game **14** — together from anywhere, no sign-up required.
+
+- `/` — Mahbusa (backgammon)
+- `/14` — the card game 14: play the computer (1–3 bots) or invite family & friends by link; empty seats can be filled with the computer
 
 ## Quick start
 
@@ -25,8 +28,8 @@ If both variables are empty the app silently falls back to mock mode (no persist
 ## Supabase setup
 
 1. Create a free project at https://supabase.com
-2. Open the SQL Editor and run `supabase-schema.sql`
-3. Go to **Database → Replication** and enable the `games` table for realtime
+2. Open the SQL Editor and run `supabase-schema.sql` (this includes the `fourteen_games` table for the card game)
+3. Go to **Database → Replication** and enable the `games`, `rooms` and `fourteen_games` tables for realtime
 4. Copy your project URL and anon key into `.env.local`
 
 ## Local testing (two-player on one machine)
@@ -55,16 +58,28 @@ npm run test:watch  # watch mode
 
 ```
 app/
+  14/page.tsx               Card game: setup (players, match length)
+  14/[roomCode]/page.tsx    Card game: lobby + table
   page.tsx                  Landing / create-game page
   game/[roomCode]/page.tsx  Game room
 
 components/
+  fourteen/       PlayingCard, MeldView, GameTable, Lobby, RulesModal
   Board.tsx       Main board + interaction logic
   Point.tsx       Single board point with checkers
   Checker.tsx     Individual checker token
   Dice.tsx        Dice face rendering
   MoveLog.tsx     Scrollable move history
   PlayerPanel.tsx Player name + turn indicator
+
+lib/fourteen/       Card game 14 (pure TypeScript, no UI)
+  types.ts        State, actions, rules constants
+  cards.ts        Deck (2×52 + 2 jokers), values, sorting, seeded RNG
+  melds.ts        Set/run validation (arrangeGroup) and adding to table melds (tryAdd)
+  solver.ts       Best-melds search (used by the computer + discard-pile check)
+  engine.ts       Lobby, dealing, turn actions, scoring, undo
+  bot.ts          Computer player (botStep)
+  repository.ts   Supabase/mock persistence with optimistic concurrency
 
 lib/game/
   types.ts        All types + RULESET config object
@@ -77,8 +92,15 @@ lib/supabase/
   gameRepository.ts   createGame, getGame, joinGame, updateGameState, subscribeToGame
 
 tests/
-  rules.test.ts   31 unit tests for the rules engine
+  rules.test.ts   31 unit tests for the backgammon rules engine
+  fourteen.test.ts  Card game: melds, turn rules, scoring, and full bot-vs-bot simulations
 ```
+
+## Card game 14 — rules implemented
+
+Two 52-card decks + 2 jokers, 2–4 players, 14 cards each (the first player gets 15 and starts by playing/discarding). On your turn: draw from the deck (or take the top discard only if you can use it in a meld right away), meld/add, then discard. First meld must total ≥ 51 (A = 11, J/Q/K = 10). Sets are 3–4 of a rank in different suits; runs are 3–13 in one suit (ace low or high, no wrap); one joker per meld. Going out scores −30; going out in the same turn you open, without adding to others' melds, scores −60 and doubles everyone else's points. Others score the cards left in hand (joker 25). The match ends at 101 or 201 (chosen at setup), lowest score wins, and can be ended early between rounds.
+
+Note: the full game state (including every hand) is stored in one row so players stay in sync; the UI only shows you your own hand, but this is meant for friendly games, not tournaments.
 
 ## TODO / future improvements
 
