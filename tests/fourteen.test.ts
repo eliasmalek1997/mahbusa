@@ -4,8 +4,11 @@ import { createDeck, handValue, seededRng, cardValue } from "../lib/fourteen/car
 import { arrangeGroup, meldPoints, tryAdd, trySwapJoker } from "../lib/fourteen/melds";
 import { solveMelds } from "../lib/fourteen/solver";
 import {
+  CHAT_LIMIT,
+  addChat,
   applyAction,
   canStart,
+  discardBlockReason,
   canUseDiscard,
   createLobby,
   joinSeat,
@@ -342,7 +345,7 @@ describe("scoring", () => {
     return { s, six, extra };
   }
 
-  it("going out gives -30 and losers score their cards", () => {
+  it("going out gives -10 and losers score their cards", () => {
     const { s, six, extra } = goingOut(true);
     s.turn.openedThisTurn = false;
     const m = applyAction(s, 0, { type: "meld", groups: [{ cardIds: six.slice(0, 3).map((x) => x.id) }, { cardIds: six.slice(3).map((x) => x.id) }] });
@@ -352,34 +355,40 @@ describe("scoring", () => {
     expect(out.ok).toBe(true);
     if (!out.ok) return;
     expect(out.value.phase).toBe("roundOver");
-    expect(out.value.result?.bonus).toBe(false);
-    expect(out.value.scores).toEqual([-30, 21]);
+    expect(out.value.scores).toEqual([-10, 21]);
   });
 
-  it("opening and going out in one turn without adding to others: -60 and loser doubles", () => {
+  it("going out in one go is no longer special: still -10, losers not doubled", () => {
     const { s, six, extra } = goingOut(false);
     const m = applyAction(s, 0, { type: "meld", groups: [{ cardIds: six.slice(0, 3).map((x) => x.id) }, { cardIds: six.slice(3).map((x) => x.id) }] });
     expect(m.ok).toBe(true);
     if (!m.ok) return;
     const out = applyAction(m.value, 0, { type: "discard", cardId: extra.id });
-    expect(out.ok && out.value.result?.bonus).toBe(true);
-    if (out.ok) expect(out.value.scores).toEqual([-60, 42]);
+    expect(out.ok).toBe(true);
+    if (out.ok) expect(out.value.scores).toEqual([-10, 21]);
   });
 
-  it("the one-go bonus is lost if you added to another player's meld", () => {
-    const { s, six } = goingOut(false, true);
-    s.opened = [false, true];
-    const m = applyAction(s, 0, { type: "meld", groups: [{ cardIds: six.slice(0, 3).map((x) => x.id) }, { cardIds: six.slice(3).map((x) => x.id) }] });
-    expect(m.ok).toBe(true);
-    if (!m.ok) return;
-    const eight = m.value.hands[0].find((x) => x.rank === 8)!;
-    const add = applyAction(m.value, 0, { type: "add", meldId: 70, cardId: eight.id });
-    expect(add.ok).toBe(true);
-    if (!add.ok) return;
-    const left = add.value.hands[0][0];
-    const out = applyAction(add.value, 0, { type: "discard", cardId: left.id });
-    expect(out.ok && out.value.result?.bonus).toBe(false);
-    if (out.ok) expect(out.value.scores[0]).toBe(-30);
+  it("a hidden joker costs 25 to the loser, a shown one only 5", () => {
+    for (const show of [false, true]) {
+      const { s, six, extra } = goingOut(true);
+      const joker = J();
+      s.hands[1] = [c(2, "S"), joker];
+      let st = s;
+      if (show) {
+        // shown on someone else's turn — that's allowed
+        const r = applyAction(st, 1, { type: "showJoker", cardId: joker.id });
+        expect(r.ok).toBe(true);
+        if (!r.ok) return;
+        st = r.value;
+        expect(st.log[st.log.length - 1]).toMatch(/showed a joker/);
+      }
+      const m = applyAction(st, 0, { type: "meld", groups: [{ cardIds: six.slice(0, 3).map((x) => x.id) }, { cardIds: six.slice(3).map((x) => x.id) }] });
+      if (!m.ok) throw new Error(m.error);
+      const out = applyAction(m.value, 0, { type: "discard", cardId: extra.id });
+      if (!out.ok) throw new Error(out.error);
+      expect(out.value.scores).toEqual([-10, show ? 7 : 27]);
+      expect(out.value.result?.shownJokers).toEqual(show ? [joker.id] : []);
+    }
   });
 
   it("match ends when someone reaches 201; lowest score wins", () => {
@@ -395,6 +404,101 @@ describe("scoring", () => {
     expect(out.value.matchWinners).toEqual([0]);
     const again = applyAction(out.value, 0, { type: "newMatch" }, seededRng(9));
     expect(again.ok && again.value.scores).toEqual([0, 0]);
+  });
+});
+
+describe("showing jokers", () => {
+  it("only a joker you hold can be shown, and only once", () => {
+    const joker = J();
+    const s = playState([c(3, "S"), joker, c(9, "D")]);
+    expect(applyAction(s, 0, { type: "showJoker", cardId: s.hands[0][0].id }).ok).toBe(false);
+    expect(applyAction(s, 1, { type: "showJoker", cardId: joker.id }).ok).toBe(false);
+    const once = applyAction(s, 0, { type: "showJoker", cardId: joker.id });
+    expect(once.ok && once.value.shownJokers).toEqual([joker.id]);
+    if (once.ok) expect(applyAction(once.value, 0, { type: "showJoker", cardId: joker.id }).ok).toBe(false);
+  });
+
+  it("shown jokers are forgotten at the next deal", () => {
+    const joker = J();
+    const s = playState([joker, c(9, "D")], { phase: "roundOver" });
+    s.shownJokers = [joker.id];
+    const next = applyAction(s, 0, { type: "nextRound" }, seededRng(4));
+    expect(next.ok && next.value.shownJokers).toEqual([]);
+  });
+
+  it("a joker swapped off the table is hidden again for its new owner", () => {
+    const joker = J();
+    const s = playState([c(7, "C"), c(7, "H"), c(8, "H"), c(9, "H"), c(2, "S")], { opened: [true, true] });
+    s.melds = [{ ...group(c(7, "S"), c(7, "D"), joker), id: 50, owner: 1 }];
+    s.shownJokers = [joker.id];
+    const seven = s.hands[0][0];
+    const r = applyAction(s, 0, { type: "swapJoker", meldId: 50, cardId: seven.id });
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.value.shownJokers).toEqual([]);
+  });
+});
+
+describe("cards that fit the table can't be discarded", () => {
+  const withSet = (hand: Card[]) => {
+    const s = playState(hand, { opened: [false, true] });
+    s.melds = [{ ...group(c(7, "S"), c(7, "H"), c(7, "D")), id: 40, owner: 1 }];
+    return s;
+  };
+
+  it("the 4th card of a set of 3 is blocked", () => {
+    const s = withSet([c(7, "C"), c(2, "S"), c(9, "D")]);
+    const r = applyAction(s, 0, { type: "discard", cardId: s.hands[0][0].id });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/7♣ fits .*set of 7s/);
+    expect(discardBlockReason(s, 0, s.hands[0][1].id)).toBeNull();
+    expect(applyAction(s, 0, { type: "discard", cardId: s.hands[0][1].id }).ok).toBe(true);
+  });
+
+  it("a card that extends a run is blocked too", () => {
+    const s = playState([c(8, "H"), c(4, "H"), c(2, "S")], { opened: [false, true] });
+    s.melds = [{ ...group(c(5, "H"), c(6, "H"), c(7, "H")), id: 41, owner: 1 }];
+    expect(discardBlockReason(s, 0, s.hands[0][0].id)).toMatch(/run/);
+    expect(discardBlockReason(s, 0, s.hands[0][1].id)).toMatch(/run/);
+    expect(discardBlockReason(s, 0, s.hands[0][2].id)).toBeNull();
+  });
+
+  it("a full set of 4 blocks nothing", () => {
+    const s = playState([c(7, "C"), c(2, "S")], { opened: [false, true] });
+    s.melds = [{ ...group(c(7, "S"), c(7, "H"), c(7, "D"), c(7, "C")), id: 42, owner: 1 }];
+    expect(discardBlockReason(s, 0, s.hands[0][0].id)).toBeNull();
+  });
+
+  it("nobody is ever stuck: last card, or every card fits", () => {
+    const last = withSet([c(7, "C")]);
+    expect(discardBlockReason(last, 0, last.hands[0][0].id)).toBeNull();
+    const allFit = withSet([c(7, "C"), c(7, "C"), J()]);
+    expect(discardBlockReason(allFit, 0, allFit.hands[0][0].id)).toBeNull();
+  });
+
+  it("the computer never tries to discard a blocked card", () => {
+    const s = withSet([c(7, "C"), c(13, "S"), c(2, "D"), c(5, "C")]);
+    s.current = 0;
+    const a = botStep(s, 0);
+    expect(a.type).toBe("discard");
+    if (a.type === "discard") expect(a.cardId).not.toBe(s.hands[0][0].id);
+  });
+});
+
+describe("chat", () => {
+  it("players can chat; text is trimmed and capped; old messages roll off", () => {
+    let s = createLobby("Ann", "a", 2);
+    const first = addChat(s, 0, "  yalla   habibi ", 1000);
+    expect(first.ok && first.value.chat).toEqual([{ id: 1, seat: 0, text: "yalla habibi", at: 1000 }]);
+    expect(addChat(s, 0, "   ").ok).toBe(false);
+    expect(addChat(s, 1, "hi").ok).toBe(false); // open seat
+    for (let i = 0; i < CHAT_LIMIT + 5; i++) {
+      const r = addChat(s, 0, "x".repeat(500));
+      if (!r.ok) throw new Error(r.error);
+      s = r.value;
+    }
+    expect(s.chat).toHaveLength(CHAT_LIMIT);
+    expect(s.chat![0].text).toHaveLength(200);
+    expect(s.chat![CHAT_LIMIT - 1].id).toBe(CHAT_LIMIT + 5);
   });
 });
 
@@ -447,6 +551,13 @@ describe("computer player", () => {
       const { rounds } = simulate(2, seed, 12);
       expect(rounds).toBeGreaterThan(0);
     }
+  });
+  it("a bot shows a joker as soon as it can", () => {
+    const joker = J();
+    const s = playState([c(2, "S"), joker, c(9, "D")], { phase: "draw" });
+    expect(botStep(s, 0)).toEqual({ type: "showJoker", cardId: joker.id });
+    s.shownJokers = [joker.id];
+    expect(botStep(s, 0).type).toBe("draw");
   });
   it("three and four bots finish rounds too", () => {
     for (let seed = 20; seed <= 25; seed++) simulate(3, seed, 8);
@@ -593,6 +704,7 @@ describe("bot and jokers", () => {
     const set = { ...group(c(7, "S"), c(7, "H"), c(7, "D")), id: 70, owner: 1 };
     const hand = [J(), c(3, "S"), c(9, "H"), c(12, "C"), c(5, "D")];
     const s = playState(hand, { melds: [set], opened: [true, true] });
+    s.shownJokers = [hand[0].id]; // already shown, so the bot gets on with its turn
     const a = botStep(s, 0);
     expect(a.type).toBe("discard");
     if (a.type === "discard") expect(hand.find((x) => x.id === a.cardId)?.suit).not.toBe("J");
@@ -602,6 +714,7 @@ describe("bot and jokers", () => {
     const set = { ...group(c(7, "S"), c(7, "H"), c(7, "D")), id: 70, owner: 1 };
     const hand = [J(), c(3, "S")];
     const s = playState(hand, { melds: [set], opened: [true, true] });
+    s.shownJokers = [hand[0].id];
     const a = botStep(s, 0);
     expect(a.type).toBe("add");
   });

@@ -1,5 +1,6 @@
 "use client";
 import { Action, FourteenState } from "@/lib/fourteen/types";
+import { isJoker } from "@/lib/fourteen/cards";
 import PlayingCard from "./PlayingCard";
 
 interface Props {
@@ -38,11 +39,6 @@ export default function RoundSummary({ state, mySeat, onAction, onHide }: Props)
           <p className="text-xs text-stone-400">
             {over ? `Final scores · ${state.round} rounds` : `Round ${state.round} · first to ${state.targetScore} ends the match`}
           </p>
-          {res.bonus && (
-            <p className="inline-block mt-1 rounded-full bg-amber-400/15 text-amber-300 text-xs font-semibold px-3 py-1">
-              Out in one go: −60 and everyone else doubled
-            </p>
-          )}
         </div>
 
         <div className="space-y-2">
@@ -66,10 +62,19 @@ export default function RoundSummary({ state, mySeat, onAction, onHide }: Props)
                   <div className="h-full rounded-full bg-gradient-to-r from-amber-500 to-rose-500" style={{ width: `${pct}%` }} />
                 </div>
                 {res.hands[i].length > 0 && (
-                  <div className="flex flex-wrap gap-1 mt-2">
+                  <div className="flex flex-wrap items-center gap-1 mt-2">
                     {res.hands[i].map((c) => (
                       <PlayingCard key={c.id} card={c} size="xs" />
                     ))}
+                    {res.hands[i]
+                      .filter(isJoker)
+                      .map((c) =>
+                        (res.shownJokers ?? []).includes(c.id) ? (
+                          <span key={`j${c.id}`} className="ml-1 text-[10px] text-fuchsia-300">★ shown · 5</span>
+                        ) : (
+                          <span key={`j${c.id}`} className="ml-1 text-[10px] text-rose-300">★ hidden · 25</span>
+                        )
+                      )}
                   </div>
                 )}
               </div>

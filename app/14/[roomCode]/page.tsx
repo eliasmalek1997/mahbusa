@@ -4,6 +4,7 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { Action, FourteenRecord, FourteenState, Result } from "@/lib/fourteen/types";
 import {
+  addChat,
   applyAction,
   claimSeat,
   joinSeat,
@@ -159,6 +160,13 @@ export default function FourteenRoom() {
   }, [state?.current, state?.phase, seat]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const clearError = useCallback(() => setError(null), []);
+  const chat = useCallback(
+    (text: string) => {
+      if (seat === null) return;
+      mutate((s) => addChat(s, seat, text), { optimistic: true });
+    },
+    [mutate, seat]
+  );
 
   const shareUrl =
     typeof window !== "undefined" ? `${window.location.origin}/14/${roomCode}` : `/14/${roomCode}`;
@@ -283,6 +291,7 @@ export default function FourteenRoom() {
       onClearError={clearError}
       storageKey={`${roomCode}_${seat}`}
       shareUrl={othersCanJoin ? shareUrl : undefined}
+      onChat={chat}
     />
   );
 }

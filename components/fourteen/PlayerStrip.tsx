@@ -20,6 +20,9 @@ export default function PlayerStrip({ state, mySeat }: Props) {
         const active = inRound && state.current === i;
         const me = i === mySeat;
         const bot = seat.kind === "bot";
+        const count = state.hands[i].length;
+        const low = inRound && count <= R.lowCards;
+        const shownJokers = state.hands[i].filter((c) => (state.shownJokers ?? []).includes(c.id)).length;
         return (
           <div
             key={i}
@@ -43,10 +46,20 @@ export default function PlayerStrip({ state, mySeat }: Props) {
               </span>
             </div>
             <div className="mt-1 flex items-center gap-1.5 text-[10.5px] text-stone-400">
-              <span className="flex items-center gap-0.5" title="Cards in hand">
+              <span
+                className={`flex items-center gap-0.5 ${
+                  low ? "rounded-full bg-rose-600 text-white font-bold px-1.5 -ml-0.5 animate-pulse" : ""
+                }`}
+                title={low ? `Only ${count} card${count === 1 ? "" : "s"} left!` : "Cards in hand"}
+              >
                 <span className="inline-block w-2 h-3 rounded-[2px] bg-indigo-600 border border-indigo-300/40" />
-                {state.hands[i].length}
+                {count}
               </span>
+              {shownJokers > 0 && (
+                <span className="text-fuchsia-300 font-bold" title="Has shown a joker (counts 5, not 25)">
+                  ★{shownJokers > 1 ? `×${shownJokers}` : ""}
+                </span>
+              )}
               {state.opened[i] ? (
                 <span className="text-emerald-400">✓ opened</span>
               ) : (

@@ -55,13 +55,13 @@ export function rankValue(rank: number): number {
   return rank;
 }
 
-/** Points for a card left in hand when the round ends. */
-export function cardValue(c: Card): number {
-  return isJoker(c) ? 25 : rankValue(c.rank);
+/** Points for a card left in hand when the round ends. A joker you showed counts 5, a hidden one 25. */
+export function cardValue(c: Card, shown = false): number {
+  return isJoker(c) ? (shown ? 5 : 25) : rankValue(c.rank);
 }
 
-export function handValue(hand: Card[]): number {
-  return hand.reduce((sum, c) => sum + cardValue(c), 0);
+export function handValue(hand: Card[], shownJokers: readonly number[] = []): number {
+  return hand.reduce((sum, c) => sum + cardValue(c, shownJokers.includes(c.id)), 0);
 }
 
 export function rankLabel(rank: number): string {

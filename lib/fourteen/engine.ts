@@ -1,6 +1,7 @@
 import {
   Action,
   Card,
+  ChatMessage,
   FOURTEEN_RULES as R,
   FourteenState,
   Meld,
@@ -9,7 +10,7 @@ import {
   Seat,
   TurnInfo,
 } from "./types";
-import { Rng, cardLabel, createDeck, handValue, shuffle } from "./cards";
+import { Rng, SUIT_SYMBOL, cardLabel, createDeck, handValue, isJoker, rankLabel, shuffle } from "./cards";
 import { arrangeGroup, meldPoints, trySwapJoker, tryAdd } from "./melds";
 import { solveMelds } from "./solver";
 
@@ -67,6 +68,8 @@ export function createLobby(
     matchWinners: [],
     nextMeldId: 1,
     log: [],
+    shownJokers: [],
+    chat: [],
   };
 }
 
@@ -123,6 +126,7 @@ function deal(s: FourteenState, rng: Rng) {
   s.melds = [];
   s.opened = s.seats.map(() => false);
   s.nextMeldId = 1;
+  s.shownJokers = [];
   s.result = null;
   s.round += 1;
   s.turn = freshTurn();
@@ -179,21 +183,13 @@ function reshuffleIfNeeded(s: FourteenState, rng: Rng): boolean {
 }
 
 function endRound(s: FourteenState, winner: number | null) {
-  const bonus =
-    winner !== null && s.turn.openedThisTurn && !s.turn.addedToOthers && s.hands[winner].length === 0;
-  const roundPoints = s.seats.map((_, i) => {
-    if (i === winner) return bonus ? R.oneGoBonus : R.winBonus;
-    return handValue(s.hands[i]) * (bonus ? 2 : 1);
-  });
+  const shown = s.shownJokers ?? [];
+  const roundPoints = s.seats.map((_, i) => (i === winner ? R.winBonus : handValue(s.hands[i], shown)));
   s.scores = s.scores.map((v, i) => v + roundPoints[i]);
-  const result: RoundResult = { winner, bonus, roundPoints, hands: clone(s.hands) };
+  const result: RoundResult = { winner, roundPoints, hands: clone(s.hands), shownJokers: [...shown] };
   s.result = result;
   if (winner === null) addLog(s, "Nobody could go out — the round ends.");
-  else
-    addLog(
-      s,
-      `${s.seats[winner].name} went out${bonus ? " in one go (−60, others double)" : ""}!`
-    );
+  else addLog(s, `${s.seats[winner].name} went out!`);
 
   if (s.scores.some((v) => v >= s.targetScore)) {
     const low = Math.min(...s.scores);
@@ -202,6 +198,55 @@ function endRound(s: FourteenState, winner: number | null) {
   } else {
     s.phase = "roundOver";
   }
+}
+
+// ─── Cards that fit the table can't be thrown away ───────────────────────────
+
+/** The meld on the table a (non-joker) card could be added to, if any. */
+export function meldCardFits(state: FourteenState, card: Card): Meld | null {
+  if (isJoker(card)) return null;
+  return state.melds.find((m) => tryAdd(m, card, true).ok || tryAdd(m, card, false).ok) ?? null;
+}
+
+export function describeMeld(state: FourteenState, m: Meld, viewer: number | null): string {
+  const owner = m.owner === viewer ? "your" : `${state.seats[m.owner]?.name.replace(" 🤖", "") ?? "a"}'s`;
+  const what =
+    m.kind === "set"
+      ? `set of ${rankLabel(m.rank ?? 0)}s`
+      : `${SUIT_SYMBOL[m.suit as keyof typeof SUIT_SYMBOL] ?? ""} run`;
+  return `${owner} ${what}`;
+}
+
+/**
+ * A card that could be added to a meld on the table may not be discarded —
+ * unless it's your last card, or every other card you could throw away fits too
+ * (jokers aside), so nobody is ever stuck.
+ */
+export function discardBlockReason(state: FourteenState, seat: number, cardId: number): string | null {
+  const hand = state.hands[seat] ?? [];
+  const card = hand.find((c) => c.id === cardId);
+  if (!card || hand.length <= 1) return null;
+  const meld = meldCardFits(state, card);
+  if (!meld) return null;
+  const hasAlternative = hand.some((c) => c.id !== card.id && !isJoker(c) && !meldCardFits(state, c));
+  if (!hasAlternative) return null;
+  return `The ${cardLabel(card)} fits ${describeMeld(state, meld, seat)} on the table, so you can't throw it away.`;
+}
+
+// ─── Chat ─────────────────────────────────────────────────────────────────────
+
+export const CHAT_LIMIT = 60;
+
+export function addChat(state: FourteenState, seat: number, text: string, now: number = Date.now()): Result<FourteenState> {
+  const t = text.trim().replace(/\s+/g, " ").slice(0, 200);
+  if (!t) return err("Type a message first.");
+  if (state.seats[seat]?.kind !== "human") return err("Only players can chat.");
+  const s = clone(state);
+  const chat: ChatMessage[] = s.chat ?? [];
+  chat.push({ id: (chat[chat.length - 1]?.id ?? 0) + 1, seat, text: t, at: now });
+  if (chat.length > CHAT_LIMIT) chat.splice(0, chat.length - CHAT_LIMIT);
+  s.chat = chat;
+  return ok(s);
 }
 
 export function applyAction(
@@ -240,6 +285,18 @@ export function applyAction(
   }
 
   if (s.phase !== "draw" && s.phase !== "play") return err("No round in progress.");
+
+  // Showing a joker is allowed at any point in the round, on anyone's turn.
+  if (action.type === "showJoker") {
+    const card = s.hands[seat]?.find((c) => c.id === action.cardId);
+    if (!card || !isJoker(card)) return err("You don't have that joker.");
+    const shown = (s.shownJokers ??= []);
+    if (shown.includes(card.id)) return err("You've already shown that joker.");
+    shown.push(card.id);
+    addLog(s, `${name} showed a joker ★`);
+    return ok(s);
+  }
+
   if (seat !== s.current) return err("It's not your turn.");
   const hand = s.hands[seat];
 
@@ -346,6 +403,8 @@ export function applyAction(
       s.melds = newMelds;
       s.hands[seat] = newHand;
       s.turn.takenJoker = swap.value.joker.id;
+      // A joker taken off the table is a new, hidden joker for its new holder.
+      if (s.shownJokers) s.shownJokers = s.shownJokers.filter((id) => id !== swap.value.joker.id);
       addLog(s, `${name} swapped the ${cardLabel(card)} for a joker.`);
       return ok(s);
     }
@@ -370,6 +429,8 @@ export function applyAction(
         return err("You must meld the card you took from the discard pile first.");
       if (s.turn.takenJoker != null && hand.some((c) => c.id === s.turn.takenJoker))
         return err("You must use the joker you took first.");
+      const blocked = discardBlockReason(s, seat, card.id);
+      if (blocked) return err(blocked);
       s.hands[seat] = hand.filter((c) => c.id !== card.id);
       s.discard.push(card);
       addLog(s, `${name} discarded the ${cardLabel(card)}.`);

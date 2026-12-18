@@ -54,9 +54,16 @@ export interface TurnInfo {
 
 export interface RoundResult {
   winner: number | null;   // null if the round ended with nobody going out
-  bonus: boolean;          // went out in one go: -60 and losers double
   roundPoints: number[];   // points added to each seat this round
   hands: Card[][];         // cards left in each hand when the round ended
+  shownJokers?: number[];  // jokers that had been shown (they count 5, not 25)
+}
+
+export interface ChatMessage {
+  id: number;
+  seat: number;
+  text: string;
+  at: number; // ms since epoch
 }
 
 export interface FourteenState {
@@ -77,6 +84,9 @@ export interface FourteenState {
   matchWinners: number[];
   nextMeldId: number;
   log: string[];
+  /** Jokers their holders have shown to the table this round (by card id). */
+  shownJokers?: number[];
+  chat?: ChatMessage[];
 }
 
 // ─── Actions ──────────────────────────────────────────────────────────────────
@@ -92,6 +102,7 @@ export type Action =
   | { type: "add"; meldId: number; cardId: number; jokerHigh?: boolean }
   | { type: "swapJoker"; meldId: number; cardId: number } // put the real card in, take the joker
   | { type: "discard"; cardId: number }
+  | { type: "showJoker"; cardId: number } // any time in the round, even on someone else's turn
   | { type: "undo" }
   | { type: "nextRound" }
   | { type: "newMatch" }
@@ -115,9 +126,10 @@ export interface FourteenRecord {
 export const FOURTEEN_RULES = {
   handSize: 14,
   openingMinimum: 51,
-  winBonus: -30,
-  oneGoBonus: -60,
-  jokerValue: 25,
+  winBonus: -10,
+  jokerValue: 25,       // a joker caught in your hand…
+  shownJokerValue: 5,   // …unless you showed it
+  lowCards: 3,          // everyone is alerted when a player gets down to this many cards
   targetScore: 201,
   minPlayers: 2,
   maxPlayers: 4,

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Action, Card, FourteenState, FOURTEEN_RULES as R, MeldGroup } from "@/lib/fourteen/types";
 import { cardLabel, handValue, isJoker, sortByRank, sortBySuit } from "@/lib/fourteen/cards";
 import { arrangeGroup, meldPoints, tryAdd } from "@/lib/fourteen/melds";
-import { applyAction, canUseDiscard } from "@/lib/fourteen/engine";
+import { applyAction, canUseDiscard, discardBlockReason } from "@/lib/fourteen/engine";
 import { botStep } from "@/lib/fourteen/bot";
 import { groupCards, moveCard, orderHand, shiftCard } from "@/lib/fourteen/handOrder";
 import PlayingCard, { CardTag } from "./PlayingCard";
@@ -12,9 +12,11 @@ import MeldView from "./MeldView";
 import PlayerStrip from "./PlayerStrip";
 import RulesSheet, { RulesTab } from "./RulesSheet";
 import RoundSummary from "./RoundSummary";
+import ChatSheet from "./ChatSheet";
 import {
   ArrowLeftIcon,
   BulbIcon,
+  ChatIcon,
   CheckIcon,
   ChevronLeft,
   ChevronRight,
@@ -35,15 +37,18 @@ interface Props {
   /** Where to remember this player's card arrangement (e.g. room code + seat). */
   storageKey?: string;
   shareUrl?: string;
+  /** Send a chat message to the table (players only). */
+  onChat?: (text: string) => void;
   /** Extra content under the header (e.g. "claim your seat" for spectators). */
   banner?: React.ReactNode;
 }
 
 type SortMode = "suit" | "rank" | "mine";
 type Tone = "info" | "ok" | "warn" | "turn";
+type Flash = { id: number; kind: "alert" | "chat"; text: string; who?: string };
 type Hint = { text: string; pile?: "deck" | "discard"; meldId?: number };
 
-export default function GameTable({ state, mySeat, onAction, error, onClearError, storageKey, shareUrl, banner }: Props) {
+export default function GameTable({ state, mySeat, onAction, error, onClearError, storageKey, shareUrl, banner, onChat }: Props) {
   const [selected, setSelected] = useState<number[]>([]);
   const [staged, setStaged] = useState<MeldGroup[]>([]);
   const [sort, setSort] = useState<SortMode>("suit");
@@ -57,6 +62,14 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
   const [showLog, setShowLog] = useState(false);
   const [summaryHidden, setSummaryHidden] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [flashes, setFlashes] = useState<Flash[]>([]);
+  const flashId = useRef(0);
+  const flash = (f: Omit<Flash, "id">) => {
+    const id = ++flashId.current;
+    setFlashes((list) => [...list.slice(-2), { ...f, id }]);
+    setTimeout(() => setFlashes((list) => list.filter((x) => x.id !== id)), f.kind === "alert" ? 5000 : 4000);
+  };
 
   const inRound = state.phase === "draw" || state.phase === "play";
   const isMyTurn = mySeat !== null && inRound && state.current === mySeat;
@@ -96,6 +109,61 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
     const t = setTimeout(() => setNotice(null), 2500);
     return () => clearTimeout(t);
   }, [notice]);
+
+  // ── Tell everyone when a player is close to going out ──────────────────────
+  const counts = state.hands.map((h) => h.length).join(",");
+  const prevCounts = useRef<{ round: number; counts: number[] } | null>(null);
+  useEffect(() => {
+    const now = state.hands.map((h) => h.length);
+    const prev = prevCounts.current;
+    prevCounts.current = { round: state.round, counts: now };
+    if (!prev || prev.round !== state.round || !inRound) return; // nothing to compare with yet
+    now.forEach((n, i) => {
+      if (i === mySeat || n === 0) return;
+      const was = prev.counts[i];
+      const crossedLow = was > R.lowCards && n <= R.lowCards;
+      const lastOne = was > 1 && n === 1;
+      if (!crossedLow && !lastOne) return;
+      const who = state.seats[i].name.replace(" 🤖", "");
+      flash({ kind: "alert", text: `${who} has ${n} card${n === 1 ? "" : "s"} left!` });
+      navigator.vibrate?.([60, 40, 60]);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [counts, state.round]);
+
+  // ── Chat: unread count, and a bubble for new messages ──────────────────────
+  const chat = useMemo(() => state.chat ?? [], [state.chat]);
+  const chatEnabled = !!onChat && state.seats.filter((x) => x.kind === "human").length > 1;
+  const lastChatId = chat[chat.length - 1]?.id ?? 0;
+  const seenKey = storageKey ? `fourteen_chat_seen_${storageKey}` : null;
+  const [seenChatId, setSeenChatId] = useState<number | null>(null);
+  useEffect(() => {
+    // First visit: everything already there counts as read.
+    const stored = seenKey ? Number(localStorage.getItem(seenKey) ?? NaN) : NaN;
+    setSeenChatId(Number.isNaN(stored) ? lastChatId : stored);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seenKey]);
+  useEffect(() => {
+    if (!chatOpen || seenChatId === null || lastChatId <= seenChatId) return;
+    setSeenChatId(lastChatId);
+    if (seenKey) localStorage.setItem(seenKey, String(lastChatId));
+  }, [chatOpen, lastChatId, seenChatId, seenKey]);
+  const unread = seenChatId === null ? 0 : chat.filter((m) => m.id > seenChatId && m.seat !== mySeat).length;
+  const bubbled = useRef<number | null>(null);
+  useEffect(() => {
+    if (bubbled.current === null) {
+      bubbled.current = lastChatId; // don't replay old messages on load
+      return;
+    }
+    const fresh = chat.filter((m) => m.id > bubbled.current! && m.seat !== mySeat);
+    bubbled.current = lastChatId;
+    if (chatOpen || !chatEnabled) return;
+    for (const m of fresh.slice(-2)) {
+      flash({ kind: "chat", text: m.text, who: state.seats[m.seat]?.name ?? "Player" });
+    }
+    if (fresh.length) navigator.vibrate?.(20);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastChatId]);
 
   // ── Remember the arrangement across refreshes; a new round starts fresh ────
   const storeKey = storageKey ? `fourteen_hand_${storageKey}` : null;
@@ -199,6 +267,10 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
   const stagedCount = staged.reduce((n, g) => n + g.cardIds.length, 0);
 
   const discardTop = state.discard[state.discard.length - 1] ?? null;
+  const shownJokers = state.shownJokers ?? [];
+  const hiddenJokers = inRound ? myHand.filter((c) => isJoker(c) && !shownJokers.includes(c.id) && c.id !== state.turn.takenJoker) : [];
+  const blockReason =
+    single && isMyTurn && state.phase === "play" ? discardBlockReason(state, mySeat!, single.id) : null;
   const canTakeDiscard = useMemo(
     () => isMyTurn && state.phase === "draw" && !!discardTop && canUseDiscard(state, mySeat!),
     [isMyTurn, state, discardTop, mySeat]
@@ -341,6 +413,9 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
         setSelected([a.cardId]);
         setHint({ text: `Swap your ${label(a.cardId)} for the joker — tap the purple meld.`, meldId: a.meldId });
         return;
+      case "showJoker":
+        setHint({ text: "Show your joker first — then it only costs 5 points if you get caught with it, not 25." });
+        return;
       case "discard":
         setSelected([a.cardId]);
         setHint({
@@ -400,6 +475,16 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
       return { tone: "warn", text: <>✗ {arrangement?.error}</>, help: "melds" };
     }
     if (selCards.length === 2) return { tone: "info", text: "Pick at least 3 cards to make a meld.", help: "melds" };
+    if (single && blockReason)
+      return {
+        tone: "warn",
+        text: (
+          <>
+            🔒 {blockReason} {opened ? "Tap the glowing meld to add it." : "Keep it — you can add it once you've opened."}
+          </>
+        ),
+        help: "turn",
+      };
     if (single) {
       if (anyTarget)
         return {
@@ -444,6 +529,7 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
         ];
 
   const tagFor = (c: Card): CardTag | undefined => {
+    if (inRound && shownJokers.includes(c.id)) return { text: "SHOWN", tone: "shown" };
     if (!isMyTurn) return undefined;
     if (obligation && c.id === obligation.id) return { text: "USE", tone: "must" };
     if (state.phase === "play" && c.id === state.turn.drawnCard) return { text: "NEW", tone: "new" };
@@ -477,6 +563,20 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
           Round {state.round} · game to {state.targetScore} · low score wins
         </span>
         <div className="ml-auto flex">
+          {chatEnabled && (
+            <button
+              onClick={() => setChatOpen(true)}
+              aria-label={unread ? `Chat, ${unread} unread` : "Chat"}
+              className="relative p-2 text-stone-400 hover:text-white rounded-lg"
+            >
+              <ChatIcon />
+              {unread > 0 && (
+                <span className="absolute top-0.5 right-0.5 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
+                  {unread > 9 ? "9+" : unread}
+                </span>
+              )}
+            </button>
+          )}
           {shareUrl && (
             <button onClick={share} aria-label="Invite people" className="p-2 text-stone-400 hover:text-white rounded-lg">
               <ShareIcon />
@@ -487,6 +587,31 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
           </button>
         </div>
       </header>
+
+      {/* Alerts and chat bubbles */}
+      {flashes.length > 0 && (
+        <div className="fixed top-12 inset-x-0 z-30 flex flex-col items-center gap-1.5 px-3 pointer-events-none" aria-live="polite">
+          {flashes.map((f) =>
+            f.kind === "alert" ? (
+              <div
+                key={f.id}
+                className="pointer-events-auto animate-fade-in rounded-2xl bg-rose-600 text-white px-4 py-2 text-sm font-bold shadow-lg shadow-black/40"
+              >
+                ⚠️ {f.text}
+              </div>
+            ) : (
+              <button
+                key={f.id}
+                onClick={() => setChatOpen(true)}
+                className="pointer-events-auto animate-fade-in max-w-sm rounded-2xl bg-stone-800 border border-white/10 text-left px-3.5 py-2 text-sm shadow-lg shadow-black/40"
+              >
+                <span className="font-semibold text-amber-300">{f.who}</span>{" "}
+                <span className="text-stone-100">{f.text}</span>
+              </button>
+            )
+          )}
+        </div>
+      )}
 
       {/* Players + last move */}
       <div className="shrink-0 w-full max-w-3xl mx-auto px-2 space-y-1.5">
@@ -716,6 +841,22 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
                 </div>
               )}
 
+              {/* A hidden joker costs 25 — offer to show it */}
+              {hiddenJokers.length > 0 && (
+                <div className="flex items-center gap-2 rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/10 pl-3 pr-1.5 py-1.5">
+                  <span className="text-fuchsia-300 text-lg leading-none">★</span>
+                  <p className="flex-1 text-[12.5px] leading-snug text-fuchsia-100">
+                    Show your joker — then it costs <b>5</b> instead of <b>25</b>{" "}if you&apos;re caught with it.
+                  </p>
+                  <button
+                    onClick={() => send({ type: "showJoker", cardId: hiddenJokers[0].id })}
+                    className="shrink-0 px-3 py-2 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-[13px] font-bold"
+                  >
+                    Show joker
+                  </button>
+                </div>
+              )}
+
               {/* Hand */}
               <div className="grid grid-cols-8 sm:grid-cols-10 gap-x-1 gap-y-2 pt-2.5" aria-label="Your hand">
                 {visibleHand.map((c) => (
@@ -789,7 +930,7 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
                   </button>
                 )}
                 <span className="ml-auto text-stone-500 tabular-nums" title="Points you'd score if the round ended now">
-                  {handValue(myHand)} pts in hand
+                  {handValue(myHand, shownJokers)} pts in hand
                 </span>
               </div>
 
@@ -834,11 +975,19 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
                     {opened ? "Meld" : "Add to opening"}
                   </button>
                   <button
-                    disabled={selected.length !== 1 || !!obligation}
+                    disabled={selected.length !== 1 || !!obligation || !!blockReason}
                     onClick={doDiscard}
                     className="flex-1 h-12 rounded-2xl bg-rose-600 hover:bg-rose-500 disabled:bg-white/[0.06] disabled:text-stone-500 text-white font-extrabold text-[15px] whitespace-nowrap active:scale-[0.98] transition"
                   >
-                    {single && !obligation ? `Discard ${cardLabel(single)}` : "Discard"}
+                    {blockReason ? (
+                      <span className="inline-flex items-center gap-1">
+                        <LockIcon className="w-3.5 h-3.5" /> Fits table
+                      </span>
+                    ) : single && !obligation ? (
+                      `Discard ${cardLabel(single)}`
+                    ) : (
+                      "Discard"
+                    )}
                   </button>
                   <IconButton label="Hint" onClick={showHint}>
                     <BulbIcon />
@@ -852,6 +1001,9 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
 
       {showSummary && (
         <RoundSummary state={state} mySeat={mySeat} onAction={send} onHide={() => setSummaryHidden(true)} />
+      )}
+      {chatOpen && chatEnabled && (
+        <ChatSheet state={state} mySeat={mySeat} onSend={onChat!} onClose={() => setChatOpen(false)} />
       )}
       {rulesTab && <RulesSheet initialTab={rulesTab} targetScore={state.targetScore} onClose={() => setRulesTab(null)} />}
     </div>

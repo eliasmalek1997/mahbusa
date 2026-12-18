@@ -110,14 +110,20 @@ export default function RulesSheet({
               </Step>
               <Step n={3} title="Discard one card">
                 This ends your turn. You must always keep a card to discard — you go out by discarding your last card.
+                You <b className="text-stone-200">can&apos;t throw away a card that fits a meld on the table</b> (like the
+                4th card of a set of 3, or the next card of a run) — unless every card you could discard fits.
               </Step>
               <div className="rounded-xl bg-black/25 p-3 text-[13px] text-stone-400 space-y-1">
                 <p>
-                  <b className="text-stone-200">Stuck?</b> Tap 💡 for a suggestion, or ↶ Undo to take back this turn&apos;s
+                  <b className="text-stone-200">Stuck?</b>{" "}Tap 💡 for a suggestion, or ↶ Undo to take back this turn&apos;s
                   melds.
                 </p>
                 <p>
                   <b className="text-stone-200">Arrange your hand</b> by dragging cards, or select cards and tap Group.
+                </p>
+                <p>
+                  <b className="text-stone-200">Got a joker?</b> Tap <b className="text-fuchsia-300">Show joker</b> — any
+                  time, even on someone else&apos;s turn — so it only costs 5 points if you&apos;re caught with it.
                 </p>
               </div>
             </>
@@ -144,6 +150,11 @@ export default function RulesSheet({
                   One joker per meld. Once you&apos;ve opened, you can <b className="text-fuchsia-300">swap</b> the real
                   card for a joker on the table — but you must use that joker in a meld right away.
                 </p>
+                <p className="text-[13px] text-stone-400 leading-snug">
+                  Holding a joker? <b className="text-fuchsia-300">Show it</b> to the table and it only counts{" "}
+                  <b className="text-stone-200">5</b>{" "}if you&apos;re caught with it when someone goes out. A hidden joker
+                  counts <b className="text-rose-300">25</b>.
+                </p>
               </div>
               <div>
                 <p className="font-semibold text-stone-100 mb-1.5">Card points</p>
@@ -152,7 +163,8 @@ export default function RulesSheet({
                     ["A", "11"],
                     ["K Q J", "10"],
                     ["2–10", "face value"],
-                    ["★ in hand", "25"],
+                    ["★ shown", "5"],
+                    ["★ hidden", "25"],
                   ].map(([a, b]) => (
                     <span key={a} className="rounded-lg bg-black/30 px-2 py-1">
                       <b className="text-stone-100">{a}</b> = {b}
@@ -170,19 +182,15 @@ export default function RulesSheet({
               </p>
               <ul className="space-y-2">
                 <li className="flex gap-2">
-                  <span className="shrink-0 font-bold text-emerald-400 w-10 text-right">−30</span>
+                  <span className="shrink-0 font-bold text-emerald-400 w-10 text-right">−10</span>
                   <span>for the player who went out.</span>
                 </li>
                 <li className="flex gap-2">
-                  <span className="shrink-0 font-bold text-emerald-400 w-10 text-right">−60</span>
-                  <span>
-                    if they opened <i>and</i> went out in the same turn without adding to anyone else&apos;s melds — and
-                    everyone else&apos;s points are <b className="text-rose-300">doubled</b>.
-                  </span>
-                </li>
-                <li className="flex gap-2">
                   <span className="shrink-0 font-bold text-rose-300 w-10 text-right">+</span>
-                  <span>everyone else scores the points of the cards left in their hand (★ = 25).</span>
+                  <span>
+                    everyone else scores the points of the cards left in their hand. A joker counts 25 — or just 5 if
+                    they showed it.
+                  </span>
                 </li>
               </ul>
               <p className="text-stone-400 text-[13px]">

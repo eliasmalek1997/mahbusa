@@ -2,7 +2,7 @@ import { Action, Card, FourteenState, FOURTEEN_RULES as R } from "./types";
 import { cardValue, isJoker } from "./cards";
 import { tryAdd } from "./melds";
 import { solveMelds } from "./solver";
-import { applyAction, canUseDiscard } from "./engine";
+import { applyAction, canUseDiscard, discardBlockReason } from "./engine";
 
 /**
  * The computer player. `botStep` returns the single next action for the seat
@@ -54,6 +54,13 @@ function chooseDiscard(hand: Card[], state: FourteenState): Card {
 export function botStep(state: FourteenState, seat: number): Action {
   const hand = state.hands[seat];
 
+  // Always show a joker straight away: a shown joker only costs 5 if we're caught with it.
+  // (A joker just swapped off the table gets used this turn anyway.)
+  const hidden = hand.find(
+    (c) => isJoker(c) && c.id !== state.turn.takenJoker && !(state.shownJokers ?? []).includes(c.id)
+  );
+  if (hidden) return { type: "showJoker", cardId: hidden.id };
+
   if (state.phase === "draw") {
     return { type: "draw", from: canUseDiscard(state, seat) ? "discard" : "stock" };
   }
@@ -98,7 +105,10 @@ export function botStep(state: FourteenState, seat: number): Action {
     if (sol && sol.points >= R.openingMinimum) return { type: "meld", groups: sol.groups };
   }
 
-  const pool = mustCard ? hand.filter((c) => c.id !== mustCard.id) : hand;
-  return { type: "discard", cardId: chooseDiscard(pool.length ? pool : hand, state).id };
+  let pool = mustCard ? hand.filter((c) => c.id !== mustCard.id) : hand;
+  if (!pool.length) pool = hand;
+  // Cards that fit a meld on the table can't be discarded.
+  const allowed = pool.filter((c) => !discardBlockReason(state, seat, c.id));
+  return { type: "discard", cardId: chooseDiscard(allowed.length ? allowed : pool, state).id };
 }
 

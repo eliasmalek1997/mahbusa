@@ -90,3 +90,17 @@ export const ArrowLeftIcon = ({ className = "w-5 h-5" }: P) => (
     <path d="M19 12H5M11 18l-6-6 6-6" />
   </svg>
 );
+
+export const ChatIcon = ({ className = "w-5 h-5" }: P) => (
+  <svg {...base} className={className}>
+    <path d="M20 12.5a7.5 7.5 0 0 1-11.1 6.6L4 20l1.1-4.3A7.5 7.5 0 1 1 20 12.5Z" />
+    <path d="M9 11h.01M12.5 11h.01M16 11h.01" strokeWidth={2.6} />
+  </svg>
+);
+
+export const SendIcon = ({ className = "w-5 h-5" }: P) => (
+  <svg {...base} className={className}>
+    <path d="M4 12 20 4l-4.5 16-3.5-7-8-1Z" />
+    <path d="m12 13 3.5-5" />
+  </svg>
+);

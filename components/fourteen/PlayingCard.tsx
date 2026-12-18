@@ -19,7 +19,7 @@ const SIZES: Record<Size, string> = {
   fluid: "w-full aspect-[5/7] text-[clamp(12px,3.7vw,19px)] rounded-[0.45rem]",
 };
 
-export type CardTag = { text: string; tone: "new" | "must" };
+export type CardTag = { text: string; tone: "new" | "must" | "shown" };
 
 interface Props {
   card: Card | null; // null = face down
@@ -58,7 +58,7 @@ export default function PlayingCard({ card, size = "md", selected, onClick, as, 
   const tagEl = tag && (
     <span
       className={`absolute -top-2 left-1/2 -translate-x-1/2 z-10 px-1 rounded text-[9px] leading-[14px] font-extrabold tracking-wide shadow ${
-        tag.tone === "new" ? "bg-emerald-500 text-white" : "bg-amber-400 text-stone-900"
+        tag.tone === "new" ? "bg-emerald-500 text-white" : tag.tone === "shown" ? "bg-fuchsia-600 text-white" : "bg-amber-400 text-stone-900"
       }`}
     >
       {tag.text}
