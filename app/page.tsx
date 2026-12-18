@@ -87,6 +87,22 @@ export default function Home() {
           </button>
         </div>
 
+        <Link
+          href="/14"
+          className="block bg-stone-900 rounded-2xl border border-white/10 hover:border-amber-700/60 p-4 text-left transition group"
+        >
+          <div className="flex items-center gap-3">
+            <span className="text-3xl select-none">🃏</span>
+            <div className="flex-1">
+              <p className="font-bold text-stone-100">Play 14</p>
+              <p className="text-xs text-stone-400">
+                The Lebanese rummy card game — vs the computer or family.
+              </p>
+            </div>
+            <span className="text-stone-500 group-hover:text-amber-500 transition">→</span>
+          </div>
+        </Link>
+
         {isMockMode && (
           <div className="bg-stone-900/60 border border-amber-900/40 rounded-xl p-4 text-left space-y-1">
             <p className="text-amber-500 text-xs font-semibold uppercase tracking-wider">
