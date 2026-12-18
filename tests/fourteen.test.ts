@@ -13,7 +13,7 @@ import {
   startMatch,
 } from "../lib/fourteen/engine";
 import { botStep } from "../lib/fourteen/bot";
-import { moveCard, orderHand, shiftCard } from "../lib/fourteen/handOrder";
+import { groupCards, moveCard, orderHand, shiftCard } from "../lib/fourteen/handOrder";
 
 let nextId = 1000;
 const c = (rank: number, suit: Suit | "J"): Card => ({ id: nextId++, rank, suit });
@@ -612,5 +612,24 @@ describe("bot and jokers", () => {
     const s = playState(hand, { melds: [meld], opened: [true, true] });
     const a = botStep(s, 0);
     expect(a.type).toBe("swapJoker");
+  });
+});
+
+describe("UI support in the engine", () => {
+  it("remembers which card was just drawn, and logs discards", () => {
+    const s = playState([c(9, "H")], { phase: "draw", current: 0, opened: [true, true] });
+    const r = applyAction(s, 0, { type: "draw", from: "stock" });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const drawn = r.value.hands[0].find((x) => x.id === r.value.turn.drawnCard);
+    expect(drawn).toBeDefined();
+    const d = applyAction(r.value, 0, { type: "discard", cardId: r.value.hands[0][0].id });
+    expect(d.ok && d.value.log.some((l) => /discarded the 9♥/.test(l))).toBe(true);
+    if (d.ok) expect(d.value.turn.drawnCard).toBeNull();
+  });
+  it("groupCards pulls selected cards together at the first one's position", () => {
+    expect(groupCards([1, 2, 3, 4, 5, 6], [5, 2])).toEqual([1, 2, 5, 3, 4, 6]);
+    expect(groupCards([1, 2, 3, 4], [4, 3, 1])).toEqual([1, 3, 4, 2]);
+    expect(groupCards([1, 2, 3], [9])).toEqual([1, 2, 3]);
   });
 });

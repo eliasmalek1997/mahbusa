@@ -19,7 +19,8 @@ import {
 import { isMockMode } from "@/lib/supabase/client";
 import GameTable from "@/components/fourteen/GameTable";
 import Lobby from "@/components/fourteen/Lobby";
-import RulesModal from "@/components/fourteen/RulesModal";
+import RulesSheet from "@/components/fourteen/RulesSheet";
+import { HelpIcon } from "@/components/fourteen/Icons";
 
 type Mutator = (s: FourteenState) => Result<FourteenState>;
 
@@ -34,7 +35,6 @@ export default function FourteenRoom() {
   const [nameInput, setNameInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [rules, setRules] = useState(false);
-  const [copied, setCopied] = useState(false);
   const queue = useRef<Promise<void>>(Promise.resolve());
 
   const put = useCallback((r: FourteenRecord) => {
@@ -158,39 +158,29 @@ export default function FourteenRoom() {
     };
   }, [state?.current, state?.phase, seat]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const clearError = useCallback(() => setError(null), []);
+
   const shareUrl =
     typeof window !== "undefined" ? `${window.location.origin}/14/${roomCode}` : `/14/${roomCode}`;
 
   // ── Rendering ──────────────────────────────────────────────────────────────
 
+  // Lobby, join and loading screens share this simple frame; the game itself is full screen.
   const shell = (children: React.ReactNode) => (
     <main className="min-h-screen bg-stone-950 flex flex-col">
       <header className="flex items-center justify-between px-4 py-3 text-sm">
         <Link href="/14" className="font-extrabold text-xl text-stone-100 tracking-tight">
           🃏 14
         </Link>
-        <div className="flex items-center gap-3 text-xs text-stone-400">
-          {state && state.phase !== "lobby" && state.seats.some((s) => s.kind === "open" || s.kind === "human") && (
-            <button
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(shareUrl);
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1500);
-                } catch {}
-              }}
-              className="hover:text-stone-200"
-            >
-              {copied ? "Link copied" : `Room ${roomCode} · copy link`}
-            </button>
-          )}
-          <button onClick={() => setRules(true)} className="hover:text-stone-200 underline underline-offset-2">
-            Rules
-          </button>
-        </div>
+        <button
+          onClick={() => setRules(true)}
+          className="flex items-center gap-1.5 text-xs text-stone-400 hover:text-stone-200"
+        >
+          <HelpIcon className="w-4 h-4" /> How to play
+        </button>
       </header>
       <div className="flex-1 flex flex-col justify-center py-2">{children}</div>
-      {rules && <RulesModal onClose={() => setRules(false)} />}
+      {rules && <RulesSheet onClose={() => setRules(false)} targetScore={state?.targetScore} />}
     </main>
   );
 
@@ -240,32 +230,33 @@ export default function FourteenRoom() {
         </div>
       );
     }
+    if (state.phase === "lobby") return shell(<p className="text-center text-stone-400">This game is full.</p>);
     const humans = state.seats.map((s, i) => ({ s, i })).filter((x) => x.s.kind === "human");
-    return shell(
-      <div className="space-y-4">
-        {state.phase !== "lobby" && (
-          <div className="max-w-sm mx-auto px-4 space-y-2 text-center">
-            <p className="text-stone-400 text-sm">This game is in progress. Are you one of the players?</p>
-            <div className="flex flex-wrap gap-2 justify-center">
+    return (
+      <GameTable
+        state={state}
+        mySeat={null}
+        onAction={() => {}}
+        error={null}
+        onClearError={() => {}}
+        shareUrl={shareUrl}
+        banner={
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[13px] text-amber-100 space-y-1.5">
+            <p>You&apos;re watching. Are you one of the players? Tap your name to take your seat back.</p>
+            <div className="flex flex-wrap gap-1.5">
               {humans.map(({ s, i }) => (
                 <button
                   key={i}
                   onClick={() => mutate((st) => claimSeat(st, i, clientId))}
-                  className="px-3 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-sm text-stone-200"
+                  className="px-3 py-1.5 rounded-lg bg-amber-400 text-stone-950 font-bold text-xs"
                 >
-                  I'm {s.name}
+                  I&apos;m {s.name}
                 </button>
               ))}
             </div>
-            <p className="text-xs text-stone-600">…or just watch below.</p>
           </div>
-        )}
-        {state.phase === "lobby" ? (
-          <p className="text-center text-stone-400">This game is full.</p>
-        ) : (
-          <GameTable state={state} mySeat={null} onAction={() => {}} error={null} onClearError={() => {}} />
-        )}
-      </div>
+        }
+      />
     );
   }
 
@@ -282,14 +273,16 @@ export default function FourteenRoom() {
     );
   }
 
-  return shell(
+  const othersCanJoin = state.seats.filter((s) => s.kind === "human").length > 1;
+  return (
     <GameTable
       state={state}
       mySeat={seat}
       onAction={act}
       error={error}
-      onClearError={() => setError(null)}
+      onClearError={clearError}
       storageKey={`${roomCode}_${seat}`}
+      shareUrl={othersCanJoin ? shareUrl : undefined}
     />
   );
 }

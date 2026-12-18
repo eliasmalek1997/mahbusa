@@ -7,7 +7,7 @@ import { createFourteenRoom } from "@/lib/fourteen/repository";
 import { createLobby, setSeatKind, startMatch } from "@/lib/fourteen/engine";
 import { FourteenState } from "@/lib/fourteen/types";
 import { isMockMode } from "@/lib/supabase/client";
-import RulesModal from "@/components/fourteen/RulesModal";
+import RulesSheet from "@/components/fourteen/RulesSheet";
 
 export default function FourteenHome() {
   const router = useRouter();
@@ -145,7 +145,7 @@ export default function FourteenHome() {
           </Link>
         </div>
       </div>
-      {rules && <RulesModal onClose={() => setRules(false)} />}
+      {rules && <RulesSheet onClose={() => setRules(false)} />}
     </main>
   );
 }

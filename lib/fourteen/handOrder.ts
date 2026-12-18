@@ -31,6 +31,20 @@ export function moveCard(order: number[], id: number, targetId: number): number[
   return next;
 }
 
+/**
+ * Pull the given cards together (in their current order) at the position of
+ * the first of them, so a player can line up cards they plan to meld.
+ */
+export function groupCards(order: number[], ids: number[]): number[] {
+  const pick = new Set(ids);
+  const first = order.findIndex((id) => pick.has(id));
+  if (first === -1) return order;
+  const group = order.filter((id) => pick.has(id));
+  const rest = order.filter((id) => !pick.has(id));
+  const before = order.slice(0, first).filter((id) => !pick.has(id)).length;
+  return [...rest.slice(0, before), ...group, ...rest.slice(before)];
+}
+
 /** Nudge `id` one place left or right among the cards that are visible. */
 export function shiftCard(order: number[], visible: number[], id: number, dir: -1 | 1): number[] {
   const at = visible.indexOf(id);

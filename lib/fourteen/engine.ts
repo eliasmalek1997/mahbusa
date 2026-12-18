@@ -22,6 +22,7 @@ function freshTurn(): TurnInfo {
   return {
     takenDiscard: null,
     takenJoker: null,
+    drawnCard: null,
     addedToOthers: false,
     openedThisTurn: false,
     startHand: null,
@@ -250,7 +251,9 @@ export function applyAction(
           endRound(s, null);
           return ok(s);
         }
-        hand.push(s.stock.pop()!);
+        const drawn = s.stock.pop()!;
+        hand.push(drawn);
+        s.turn.drawnCard = drawn.id;
         addLog(s, `${name} drew from the deck.`);
       } else {
         if (s.discard.length === 0) return err("The discard pile is empty.");
@@ -259,6 +262,7 @@ export function applyAction(
         const card = s.discard.pop()!;
         hand.push(card);
         s.turn.takenDiscard = card.id;
+        s.turn.drawnCard = card.id;
         addLog(s, `${name} took the ${cardLabel(card)}.`);
       }
       beginPlay(s);
@@ -368,6 +372,7 @@ export function applyAction(
         return err("You must use the joker you took first.");
       s.hands[seat] = hand.filter((c) => c.id !== card.id);
       s.discard.push(card);
+      addLog(s, `${name} discarded the ${cardLabel(card)}.`);
       if (s.hands[seat].length === 0) {
         endRound(s, seat);
         return ok(s);
