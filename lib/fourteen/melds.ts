@@ -88,6 +88,35 @@ export function arrangeGroup(cards: Card[], jokerHigh = true): Result<MeldShape>
   return err("Those cards are not a valid run (needs 3+ in order, same suit).");
 }
 
+/**
+ * Replace the joker in a table meld with the real card it stands in for.
+ * Returns the updated meld and the joker that comes out of it.
+ */
+export function trySwapJoker(meld: Meld, card: Card): Result<{ meld: Meld; joker: Card }> {
+  const at = meld.cards.findIndex((mc) => isJoker(mc.card));
+  if (at === -1) return err("There's no joker in that meld.");
+  if (isJoker(card)) return err("Swap a joker for a real card.");
+  const slot = meld.cards[at];
+
+  if (meld.kind === "set") {
+    if (card.rank !== meld.rank) return err("That card is a different rank than the set.");
+    if (meld.cards.some((mc) => mc.suit === card.suit)) return err("That suit is already in the set.");
+    const cards = meld.cards
+      .map((mc, i) => (i === at ? { card, rank: meld.rank!, suit: card.suit as Suit } : mc))
+      .sort((a, b) => {
+        const sa = a.suit ? SUITS.indexOf(a.suit) : 99;
+        const sb = b.suit ? SUITS.indexOf(b.suit) : 99;
+        return sa - sb;
+      });
+    return ok({ meld: { ...meld, cards }, joker: slot.card });
+  }
+
+  const fits = card.suit === meld.suit && (card.rank === slot.rank || (card.rank === 1 && slot.rank === 14));
+  if (!fits) return err("That's not the card the joker is standing in for.");
+  const cards = meld.cards.map((mc, i) => (i === at ? { card, rank: slot.rank, suit: meld.suit! } : mc));
+  return ok({ meld: { ...meld, cards }, joker: slot.card });
+}
+
 /** Add one card to an existing meld, returning the extended meld. */
 export function tryAdd(meld: Meld, card: Card, jokerHigh = true): Result<Meld> {
   const hasJoker = meld.cards.some((mc) => isJoker(mc.card));

@@ -41,6 +41,7 @@ export type Phase = "lobby" | "draw" | "play" | "roundOver" | "matchOver";
 
 export interface TurnInfo {
   takenDiscard: number | null; // id of the card taken from the discard pile this turn (must be melded)
+  takenJoker?: number | null;  // id of a joker swapped off the table this turn (must be melded)
   addedToOthers: boolean;      // added a card to a meld laid by another player this turn
   openedThisTurn: boolean;     // made the opening (≥51) meld during this turn
   // Snapshot taken when the play phase starts, so a botched turn can be undone.
@@ -88,6 +89,7 @@ export type Action =
   | { type: "draw"; from: "stock" | "discard" }
   | { type: "meld"; groups: MeldGroup[] }
   | { type: "add"; meldId: number; cardId: number; jokerHigh?: boolean }
+  | { type: "swapJoker"; meldId: number; cardId: number } // put the real card in, take the joker
   | { type: "discard"; cardId: number }
   | { type: "undo" }
   | { type: "nextRound" }
