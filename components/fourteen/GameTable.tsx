@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Action, Card, FourteenState, FOURTEEN_RULES as R, MeldGroup } from "@/lib/fourteen/types";
 import { cardLabel, handValue, isJoker, sortByRank, sortBySuit } from "@/lib/fourteen/cards";
 import { arrangeGroup, meldPoints, tryAdd } from "@/lib/fourteen/melds";
-import { canUseDiscard } from "@/lib/fourteen/engine";
+import { applyAction, canUseDiscard } from "@/lib/fourteen/engine";
 import { moveCard, orderHand, shiftCard } from "@/lib/fourteen/handOrder";
 import PlayingCard from "./PlayingCard";
 import MeldView from "./MeldView";
@@ -28,6 +28,7 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
   const [draggingId, setDraggingId] = useState<number | null>(null);
   const drag = useRef<{ id: number; x: number; y: number; active: boolean } | null>(null);
   const [jokerHigh, setJokerHigh] = useState(true);
+  const [choiceMeld, setChoiceMeld] = useState<number | null>(null); // a meld where the card could be added OR swapped
 
   const inRound = state.phase === "draw" || state.phase === "play";
   const isMyTurn = mySeat !== null && inRound && state.current === mySeat;
@@ -145,6 +146,8 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
     [isMyTurn, state, discardTop, mySeat]
   );
 
+  const takenJokerCard =
+    isMyTurn && state.turn.takenJoker != null ? myHand.find((c) => c.id === state.turn.takenJoker) : undefined;
   const takenCard =
     isMyTurn && state.turn.takenDiscard !== null ? myHand.find((c) => c.id === state.turn.takenDiscard) : undefined;
 
@@ -189,12 +192,42 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
     send({ type: "undo" });
   };
 
+  const swapJoker = (meldId: number) => {
+    if (selected.length !== 1) return;
+    send({ type: "swapJoker", meldId, cardId: selected[0] });
+    setSelected([]);
+    setChoiceMeld(null);
+  };
+
   const single = selCards.length === 1 ? selCards[0] : null;
   const canAddTo = (meldId: number) => {
     if (!single || !opened || !isMyTurn || state.phase !== "play" || myHand.length < 2) return false;
     const m = state.melds.find((x) => x.id === meldId);
     return !!m && tryAdd(m, single, jokerHigh).ok;
   };
+  // Melds whose joker the selected card could replace (the engine also checks the joker can be used).
+  const swapTargets = useMemo(() => {
+    const out = new Set<number>();
+    if (!single || !opened || !isMyTurn || state.phase !== "play") return out;
+    for (const m of state.melds) {
+      if (!m.cards.some((mc) => isJoker(mc.card))) continue;
+      if (applyAction(state, mySeat!, { type: "swapJoker", meldId: m.id, cardId: single.id }).ok) out.add(m.id);
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, single?.id, opened, isMyTurn]);
+  const meldMode = (id: number): "add" | "swap" | "both" | undefined => {
+    const add = canAddTo(id);
+    const swap = swapTargets.has(id);
+    return add && swap ? "both" : add ? "add" : swap ? "swap" : undefined;
+  };
+  const tapMeld = (id: number) => {
+    const mode = meldMode(id);
+    if (mode === "both") setChoiceMeld(id);
+    else if (mode === "swap") swapJoker(id);
+    else if (mode === "add") addToMeld(id);
+  };
+  useEffect(() => setChoiceMeld(null), [selected]);
 
   // ── status line ────────────────────────────────────────────────────────────
 
@@ -203,6 +236,7 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
   else if (mySeat === null) status = `${state.seats[state.current].name}'s turn`;
   else if (!isMyTurn) status = `${state.seats[state.current].name} is ${state.seats[state.current].kind === "bot" ? "thinking…" : "playing…"}`;
   else if (state.phase === "draw") status = "Your turn — draw from the deck or take the discard";
+  else if (takenJokerCard) status = "Use the joker you took (meld it or add it), then discard";
   else if (takenCard) status = `Meld the ${cardLabel(takenCard)} you took, then discard`;
   else if (!opened) status = `Meld to open (${R.openingMinimum}+ points), or just discard`;
   else status = "Meld, add to melds, then discard to end your turn";
@@ -282,8 +316,8 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
                 key={m.id}
                 meld={m}
                 ownerName={state.seats[m.owner].name}
-                droppable={canAddTo(m.id)}
-                onClick={canAddTo(m.id) ? () => addToMeld(m.id) : undefined}
+                mode={meldMode(m.id)}
+                onClick={meldMode(m.id) ? () => tapMeld(m.id) : undefined}
               />
             ))}
           </div>
@@ -383,7 +417,11 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
                   {opened ? "Meld" : "Stage meld"}
                 </button>
                 <button
-                  disabled={selected.length !== 1 || !!(takenCard && selected[0] === takenCard.id)}
+                  disabled={
+                    selected.length !== 1 ||
+                    !!(takenCard && selected[0] === takenCard.id) ||
+                    !!(takenJokerCard && selected[0] === takenJokerCard.id)
+                  }
                   onClick={doDiscard}
                   className="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-40 text-white font-semibold text-sm"
                 >
@@ -402,9 +440,27 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
                   </button>
                 )}
               </div>
-              {single && opened && (
+              {choiceMeld !== null && single && (
+                <div className="flex flex-wrap gap-2 justify-center">
+                  <button
+                    onClick={() => addToMeld(choiceMeld)}
+                    className="px-3 py-2 rounded-xl bg-amber-600 text-white text-sm font-semibold"
+                  >
+                    Add the {cardLabel(single)}
+                  </button>
+                  <button
+                    onClick={() => swapJoker(choiceMeld)}
+                    className="px-3 py-2 rounded-xl bg-fuchsia-700 text-white text-sm font-semibold"
+                  >
+                    Swap for the joker
+                  </button>
+                </div>
+              )}
+              {single && opened && state.melds.some((m) => meldMode(m.id)) && (
                 <p className="text-center text-[11px] text-stone-500">
-                  Tap a highlighted meld to add the {cardLabel(single)} to it.
+                  {[...swapTargets].length > 0 && state.melds.some((m) => meldMode(m.id) === "swap")
+                    ? `Tap a glowing meld: yellow to add the ${cardLabel(single)}, purple to swap it for the joker.`
+                    : `Tap a highlighted meld to add the ${cardLabel(single)} to it.`}
                 </p>
               )}
             </div>

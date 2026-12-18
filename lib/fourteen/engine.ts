@@ -10,7 +10,7 @@ import {
   TurnInfo,
 } from "./types";
 import { Rng, cardLabel, createDeck, handValue, shuffle } from "./cards";
-import { arrangeGroup, meldPoints, tryAdd } from "./melds";
+import { arrangeGroup, meldPoints, trySwapJoker, tryAdd } from "./melds";
 import { solveMelds } from "./solver";
 
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });
@@ -21,6 +21,7 @@ const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 function freshTurn(): TurnInfo {
   return {
     takenDiscard: null,
+    takenJoker: null,
     addedToOthers: false,
     openedThisTurn: false,
     startHand: null,
@@ -315,6 +316,36 @@ export function applyAction(
       return ok(s);
     }
 
+    case "swapJoker": {
+      if (s.phase !== "play") return err("Draw a card first.");
+      if (!s.opened[seat]) return err("You must open with 51 points before swapping a joker.");
+      if (s.turn.takenDiscard != null && hand.some((c) => c.id === s.turn.takenDiscard))
+        return err("Meld the card you took from the discard pile first.");
+      if (s.turn.takenJoker != null && hand.some((c) => c.id === s.turn.takenJoker))
+        return err("Use the joker you already took first.");
+      const card = hand.find((c) => c.id === action.cardId);
+      if (!card) return err("That card isn't in your hand.");
+      const idx = s.melds.findIndex((m) => m.id === action.meldId);
+      if (idx === -1) return err("That meld doesn't exist.");
+      const swap = trySwapJoker(s.melds[idx], card);
+      if (!swap.ok) return err(swap.error);
+
+      // The joker you take has to be put to use this turn, so make sure that's possible.
+      const newHand = [...hand.filter((c) => c.id !== card.id), swap.value.joker];
+      const newMelds = s.melds.map((m, i) => (i === idx ? swap.value.meld : m));
+      const usable =
+        (newHand.length >= 2 && newMelds.some((m) => tryAdd(m, swap.value.joker, true).ok || tryAdd(m, swap.value.joker, false).ok)) ||
+        !!solveMelds(newHand, { maxCards: newHand.length - 1, mustUse: swap.value.joker });
+      if (!usable) return err("You can only take the joker if you can use it right away.");
+
+      if (s.melds[idx].owner !== seat) s.turn.addedToOthers = true;
+      s.melds = newMelds;
+      s.hands[seat] = newHand;
+      s.turn.takenJoker = swap.value.joker.id;
+      addLog(s, `${name} swapped the ${cardLabel(card)} for a joker.`);
+      return ok(s);
+    }
+
     case "undo": {
       if (s.phase !== "play" || !s.turn.startHand || !s.turn.startMelds) return err("Nothing to undo.");
       s.hands[seat] = clone(s.turn.startHand);
@@ -323,6 +354,7 @@ export function applyAction(
       s.nextMeldId = s.turn.startNextMeldId;
       s.turn.openedThisTurn = false;
       s.turn.addedToOthers = false;
+      s.turn.takenJoker = null;
       return ok(s);
     }
 
@@ -330,8 +362,10 @@ export function applyAction(
       if (s.phase !== "play") return err("Draw a card first.");
       const card = hand.find((c) => c.id === action.cardId);
       if (!card) return err("That card isn't in your hand.");
-      if (s.turn.takenDiscard !== null && hand.some((c) => c.id === s.turn.takenDiscard))
+      if (s.turn.takenDiscard != null && hand.some((c) => c.id === s.turn.takenDiscard))
         return err("You must meld the card you took from the discard pile first.");
+      if (s.turn.takenJoker != null && hand.some((c) => c.id === s.turn.takenJoker))
+        return err("You must use the joker you took first.");
       s.hands[seat] = hand.filter((c) => c.id !== card.id);
       s.discard.push(card);
       if (s.hands[seat].length === 0) {

@@ -41,7 +41,9 @@ export default function RulesModal({ onClose }: { onClose: () => void }) {
             run can't wrap around.
           </li>
           <li>
-            <b>Joker:</b> stands in for any card, one joker per meld.
+            <b>Joker:</b> stands in for any card, one joker per meld. Once you've opened, you can swap a real
+            card from your hand for a joker on the table (the card must be the one it stands in for) — but you
+            must use that joker in a meld right away.
           </li>
           <li>
             Your <b>first meld</b> must total <b>51+ points</b> (all melds you lay down that turn count).

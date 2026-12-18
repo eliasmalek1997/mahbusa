@@ -2,7 +2,7 @@ import { Action, Card, FourteenState, FOURTEEN_RULES as R } from "./types";
 import { cardValue, isJoker } from "./cards";
 import { tryAdd } from "./melds";
 import { solveMelds } from "./solver";
-import { canUseDiscard } from "./engine";
+import { applyAction, canUseDiscard } from "./engine";
 
 /**
  * The computer player. `botStep` returns the single next action for the seat
@@ -58,30 +58,47 @@ export function botStep(state: FourteenState, seat: number): Action {
     return { type: "draw", from: canUseDiscard(state, seat) ? "discard" : "stock" };
   }
 
-  const taken = state.turn.takenDiscard;
-  const takenCard = taken !== null ? hand.find((c) => c.id === taken) ?? null : null;
+  // A card we're obliged to use this turn: one taken from the discard pile, or a joker swapped off the table.
+  const obligations = [state.turn.takenDiscard ?? null, state.turn.takenJoker ?? null];
+  const mustCard = hand.find((c) => obligations.includes(c.id)) ?? null;
   const maxCards = hand.length - 1;
 
   if (state.opened[seat]) {
-    if (takenCard && hand.length >= 2) {
-      const add = findAdd(state, takenCard);
+    if (mustCard && hand.length >= 2) {
+      const add = findAdd(state, mustCard);
       if (add) return add;
     }
-    const sol = maxCards > 0 ? solveMelds(hand, { maxCards, mustUse: takenCard }) : null;
+    const sol = maxCards > 0 ? solveMelds(hand, { maxCards, mustUse: mustCard }) : null;
     if (sol) return { type: "meld", groups: sol.groups };
+
+    // Swap a real card in for a joker on the table (the engine checks we can then use the joker).
+    if (!mustCard) {
+      for (const m of state.melds) {
+        if (!m.cards.some((mc) => isJoker(mc.card))) continue;
+        for (const c of hand) {
+          if (isJoker(c)) continue;
+          const swap: Action = { type: "swapJoker", meldId: m.id, cardId: c.id };
+          if (applyAction(state, seat, swap).ok) return swap;
+        }
+      }
+    }
+
     if (hand.length >= 2) {
       for (const c of hand) {
-        if (c.id === taken) continue;
+        if (c.id === mustCard?.id) continue;
+        // Keep jokers: dumping one onto a meld that's already complete wastes it.
+        // Only play one as the way out (one other card left to discard).
+        if (isJoker(c) && hand.length > 2) continue;
         const add = findAdd(state, c);
         if (add) return add;
       }
     }
   } else {
-    const sol = maxCards > 0 ? solveMelds(hand, { maxCards, mustUse: takenCard }) : null;
+    const sol = maxCards > 0 ? solveMelds(hand, { maxCards, mustUse: mustCard }) : null;
     if (sol && sol.points >= R.openingMinimum) return { type: "meld", groups: sol.groups };
   }
 
-  const pool = takenCard ? hand.filter((c) => c.id !== takenCard.id) : hand;
+  const pool = mustCard ? hand.filter((c) => c.id !== mustCard.id) : hand;
   return { type: "discard", cardId: chooseDiscard(pool.length ? pool : hand, state).id };
 }
 

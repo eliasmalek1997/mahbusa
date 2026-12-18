@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { Card, FourteenState, Suit, Meld } from "../lib/fourteen/types";
 import { createDeck, handValue, seededRng, cardValue } from "../lib/fourteen/cards";
-import { arrangeGroup, meldPoints, tryAdd } from "../lib/fourteen/melds";
+import { arrangeGroup, meldPoints, tryAdd, trySwapJoker } from "../lib/fourteen/melds";
 import { solveMelds } from "../lib/fourteen/solver";
 import {
   applyAction,
@@ -489,5 +489,128 @@ describe("hand arrangement", () => {
     expect(shiftCard(ids, ids, d, 1)).toEqual(ids);
     // a hidden (staged) card in between is skipped
     expect(shiftCard(ids, [a, cc, d], a, 1)).toEqual([b, cc, a, d]);
+  });
+});
+
+describe("swapping a joker", () => {
+  const jokerSet = () => ({ ...group(c(1, "S"), c(1, "D"), c(1, "C"), J()), id: 60, owner: 1 });
+  const jokerRun = () => ({ ...group(c(5, "H"), J(), c(7, "H")), id: 61, owner: 1 });
+
+  it("trySwapJoker: the card must be the one the joker stands in for", () => {
+    const set = jokerSet();
+    const ok = trySwapJoker(set, c(1, "H"));
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.value.joker.suit).toBe("J");
+      expect(ok.value.meld.cards.every((m) => m.suit !== null)).toBe(true);
+      expect(ok.value.meld.cards).toHaveLength(4);
+    }
+    expect(trySwapJoker(set, c(1, "S")).ok).toBe(false); // suit already there
+    expect(trySwapJoker(set, c(2, "H")).ok).toBe(false); // wrong rank
+
+    const run = jokerRun();
+    expect(trySwapJoker(run, c(6, "H")).ok).toBe(true);
+    expect(trySwapJoker(run, c(6, "S")).ok).toBe(false);
+    expect(trySwapJoker(run, c(8, "H")).ok).toBe(false);
+    expect(trySwapJoker(run, J()).ok).toBe(false);
+    expect(trySwapJoker({ ...group(c(5, "H"), c(6, "H"), c(7, "H")), id: 9, owner: 1 }, c(8, "H")).ok).toBe(false);
+  });
+
+  it("a set with two real cards and a joker accepts either missing suit", () => {
+    const m = { ...group(c(9, "S"), c(9, "D"), J()), id: 62, owner: 1 };
+    expect(trySwapJoker(m, c(9, "H")).ok).toBe(true);
+    expect(trySwapJoker(m, c(9, "C")).ok).toBe(true);
+    expect(trySwapJoker(m, c(9, "S")).ok).toBe(false);
+  });
+
+  it("an ace can replace a joker standing at the high or low end of a run", () => {
+    const hi = { ...group(c(12, "C"), c(13, "C"), J()), id: 63, owner: 1 };
+    expect(hi.cards[2].rank).toBe(14);
+    expect(trySwapJoker(hi, c(1, "C")).ok).toBe(true);
+    const lo = { ...group(c(2, "C"), c(3, "C"), J()), id: 64, owner: 1 };
+    expect(lo.cards.map((x) => x.rank)).toEqual([2, 3, 4]); // joker extends high by default
+    const lo2 = { ...(arrangeGroup([c(2, "C"), c(3, "C"), J()], false) as any).value, id: 65, owner: 1 };
+    expect(lo2.cards[0].rank).toBe(1);
+    expect(trySwapJoker(lo2, c(1, "C")).ok).toBe(true);
+  });
+
+  function swapState(hand: Card[], opened = true) {
+    const meld = jokerSet();
+    const s = playState(hand, { melds: [meld], opened: [opened, true] });
+    s.turn.startMelds = JSON.parse(JSON.stringify([meld]));
+    return { s, meld, ace: hand.find((x) => x.rank === 1 && x.suit === "H")! };
+  }
+
+  it("swap puts the card on the table, gives you the joker, and the joker must be used", () => {
+    const hand = [c(1, "H"), c(2, "D"), c(2, "H"), c(9, "C")];
+    const { s, ace } = swapState(hand);
+    const r = applyAction(s, 0, { type: "swapJoker", meldId: 60, cardId: ace.id });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const st = r.value;
+    expect(st.hands[0].some((x) => x.suit === "J")).toBe(true);
+    expect(st.hands[0].some((x) => x.id === ace.id)).toBe(false);
+    expect(st.melds[0].cards.some((m) => m.card.id === ace.id)).toBe(true);
+    expect(st.turn.addedToOthers).toBe(true); // it was someone else's meld
+
+    // can't just discard something else and keep the joker
+    const nine = st.hands[0].find((x) => x.rank === 9)!;
+    expect(applyAction(st, 0, { type: "discard", cardId: nine.id }).ok).toBe(false);
+
+    // use the joker: set of 2s with the joker, keep the 9 to discard
+    const twos = st.hands[0].filter((x) => x.rank === 2 || x.suit === "J").map((x) => x.id);
+    const melded = applyAction(st, 0, { type: "meld", groups: [{ cardIds: twos }] });
+    expect(melded.ok).toBe(true);
+    if (melded.ok) expect(applyAction(melded.value, 0, { type: "discard", cardId: nine.id }).ok).toBe(true);
+  });
+
+  it("is refused before you've opened, or if you couldn't use the joker", () => {
+    const { s, ace } = swapState([c(1, "H"), c(2, "D"), c(2, "H"), c(9, "C")], false);
+    expect(applyAction(s, 0, { type: "swapJoker", meldId: 60, cardId: ace.id }).ok).toBe(false);
+
+    const stuck = swapState([c(1, "H"), c(9, "C")]);
+    const r = applyAction(stuck.s, 0, { type: "swapJoker", meldId: 60, cardId: stuck.ace.id });
+    expect(r.ok).toBe(false);
+  });
+
+  it("undo takes a swap back", () => {
+    const hand = [c(1, "H"), c(2, "D"), c(2, "H"), c(9, "C")];
+    const { s, ace } = swapState(hand);
+    const r = applyAction(s, 0, { type: "swapJoker", meldId: 60, cardId: ace.id });
+    if (!r.ok) throw new Error(r.error);
+    const u = applyAction(r.value, 0, { type: "undo" });
+    expect(u.ok).toBe(true);
+    if (u.ok) {
+      expect(u.value.hands[0].map((x) => x.id).sort()).toEqual(hand.map((x) => x.id).sort());
+      expect(u.value.melds[0].cards.some((m) => m.card.suit === "J")).toBe(true);
+      expect(u.value.turn.takenJoker).toBeNull();
+    }
+  });
+});
+
+describe("bot and jokers", () => {
+  it("holds a joker instead of dumping it on a set that's already complete", () => {
+    const set = { ...group(c(7, "S"), c(7, "H"), c(7, "D")), id: 70, owner: 1 };
+    const hand = [J(), c(3, "S"), c(9, "H"), c(12, "C"), c(5, "D")];
+    const s = playState(hand, { melds: [set], opened: [true, true] });
+    const a = botStep(s, 0);
+    expect(a.type).toBe("discard");
+    if (a.type === "discard") expect(hand.find((x) => x.id === a.cardId)?.suit).not.toBe("J");
+  });
+
+  it("will play the joker when it is the way out", () => {
+    const set = { ...group(c(7, "S"), c(7, "H"), c(7, "D")), id: 70, owner: 1 };
+    const hand = [J(), c(3, "S")];
+    const s = playState(hand, { melds: [set], opened: [true, true] });
+    const a = botStep(s, 0);
+    expect(a.type).toBe("add");
+  });
+
+  it("swaps a real card for a joker on the table when it can use the joker", () => {
+    const meld = { ...group(c(1, "S"), c(1, "D"), c(1, "C"), J()), id: 60, owner: 1 };
+    const hand = [c(1, "H"), c(2, "D"), c(2, "H"), c(9, "C")];
+    const s = playState(hand, { melds: [meld], opened: [true, true] });
+    const a = botStep(s, 0);
+    expect(a.type).toBe("swapJoker");
   });
 });
