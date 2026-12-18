@@ -68,7 +68,7 @@ export default function RulesModal({ onClose }: { onClose: () => void }) {
           </li>
         </ul>
         <p className="text-xs text-stone-500">
-          Tip: tap cards to select them. Select 3+ and press Meld, select one card then tap a meld to add to
+          Tip: tap cards to select them, and drag them (or use the ◀ ▶ buttons) to arrange your hand your way. Select 3+ and press Meld, select one card then tap a meld to add to
           it, select one card and press Discard. Made a mistake? Undo resets your turn's melds.
         </p>
       </div>

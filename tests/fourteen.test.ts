@@ -13,6 +13,7 @@ import {
   startMatch,
 } from "../lib/fourteen/engine";
 import { botStep } from "../lib/fourteen/bot";
+import { moveCard, orderHand, shiftCard } from "../lib/fourteen/handOrder";
 
 let nextId = 1000;
 const c = (rank: number, suit: Suit | "J"): Card => ({ id: nextId++, rank, suit });
@@ -461,5 +462,32 @@ describe("computer player", () => {
       const low = Math.min(...ended.value.scores);
       expect(ended.value.matchWinners.every((i) => ended.value.scores[i] === low)).toBe(true);
     }
+  });
+});
+
+describe("hand arrangement", () => {
+  const hand = [c(5, "S"), c(6, "H"), c(7, "D"), c(8, "C")];
+  const ids = hand.map((x) => x.id);
+
+  it("orders cards by the player's list, appending new cards and ignoring gone ones", () => {
+    const [a, b, cc, d] = ids;
+    expect(orderHand(hand, [d, b, 99999]).map((x) => x.id)).toEqual([d, b, a, cc]);
+    expect(orderHand(hand, []).map((x) => x.id)).toEqual(ids);
+  });
+  it("moveCard puts a card in the target's slot and shifts the rest", () => {
+    const [a, b, cc, d] = ids;
+    expect(moveCard(ids, a, cc)).toEqual([b, cc, a, d]);
+    expect(moveCard(ids, d, a)).toEqual([d, a, b, cc]);
+    expect(moveCard(ids, a, a)).toEqual(ids);
+    expect(moveCard(ids, a, 424242)).toEqual(ids);
+  });
+  it("shiftCard nudges one place among visible cards and stops at the ends", () => {
+    const [a, b, cc, d] = ids;
+    expect(shiftCard(ids, ids, b, 1)).toEqual([a, cc, b, d]);
+    expect(shiftCard(ids, ids, b, -1)).toEqual([b, a, cc, d]);
+    expect(shiftCard(ids, ids, a, -1)).toEqual(ids);
+    expect(shiftCard(ids, ids, d, 1)).toEqual(ids);
+    // a hidden (staged) card in between is skipped
+    expect(shiftCard(ids, [a, cc, d], a, 1)).toEqual([b, cc, a, d]);
   });
 });

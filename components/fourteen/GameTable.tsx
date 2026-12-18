@@ -1,9 +1,10 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Action, Card, FourteenState, FOURTEEN_RULES as R, MeldGroup } from "@/lib/fourteen/types";
 import { cardLabel, handValue, isJoker, sortByRank, sortBySuit } from "@/lib/fourteen/cards";
 import { arrangeGroup, meldPoints, tryAdd } from "@/lib/fourteen/melds";
 import { canUseDiscard } from "@/lib/fourteen/engine";
+import { moveCard, orderHand, shiftCard } from "@/lib/fourteen/handOrder";
 import PlayingCard from "./PlayingCard";
 import MeldView from "./MeldView";
 
@@ -13,14 +14,19 @@ interface Props {
   onAction: (a: Action) => void;
   error: string | null;
   onClearError: () => void;
+  /** Where to remember this player's card arrangement (e.g. room code + seat). */
+  storageKey?: string;
 }
 
-type SortMode = "suit" | "rank";
+type SortMode = "suit" | "rank" | "mine";
 
-export default function GameTable({ state, mySeat, onAction, error, onClearError }: Props) {
+export default function GameTable({ state, mySeat, onAction, error, onClearError, storageKey }: Props) {
   const [selected, setSelected] = useState<number[]>([]);
   const [staged, setStaged] = useState<MeldGroup[]>([]);
   const [sort, setSort] = useState<SortMode>("suit");
+  const [order, setOrder] = useState<number[]>([]); // the player's own card order ("mine")
+  const [draggingId, setDraggingId] = useState<number | null>(null);
+  const drag = useRef<{ id: number; x: number; y: number; active: boolean } | null>(null);
   const [jokerHigh, setJokerHigh] = useState(true);
 
   const inRound = state.phase === "draw" || state.phase === "play";
@@ -37,11 +43,89 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handKey, isMyTurn]);
 
+  // Remember the arrangement across refreshes; a new round starts fresh (cards have new ids).
+  const storeKey = storageKey ? `fourteen_hand_${storageKey}` : null;
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => {
+    if (!storeKey) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem(storeKey) ?? "null");
+      if (saved) {
+        if (saved.sort === "suit" || saved.sort === "rank") setSort(saved.sort);
+        if (saved.round === state.round && saved.sort === "mine" && Array.isArray(saved.order)) {
+          setOrder(saved.order);
+          setSort("mine");
+        }
+      }
+    } catch {
+      /* ignore corrupt storage */
+    }
+    setHydrated(true); // saving only starts once the saved arrangement has been applied
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeKey]);
+  useEffect(() => {
+    if (!storeKey || !hydrated) return;
+    try {
+      localStorage.setItem(storeKey, JSON.stringify({ round: state.round, sort, order }));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [storeKey, hydrated, state.round, sort, order]);
+  const lastRound = useRef(state.round);
+  useEffect(() => {
+    if (lastRound.current !== state.round) {
+      lastRound.current = state.round;
+      setOrder([]);
+      setSort((m) => (m === "mine" ? "suit" : m));
+    }
+  }, [state.round]);
+
   const stagedIds = useMemo(() => new Set(staged.flatMap((g) => g.cardIds)), [staged]);
-  const visibleHand = useMemo(() => {
-    const h = myHand.filter((c) => !stagedIds.has(c.id));
-    return sort === "suit" ? sortBySuit(h) : sortByRank(h);
-  }, [myHand, stagedIds, sort]);
+  // The whole hand in the order currently shown (staged cards included so positions are stable).
+  const arrangedHand = useMemo(
+    () => (sort === "suit" ? sortBySuit(myHand) : sort === "rank" ? sortByRank(myHand) : orderHand(myHand, order)),
+    [myHand, sort, order]
+  );
+  const visibleHand = useMemo(() => arrangedHand.filter((c) => !stagedIds.has(c.id)), [arrangedHand, stagedIds]);
+
+  const currentOrder = () => arrangedHand.map((c) => c.id);
+  const applyMyOrder = (next: number[]) => {
+    setOrder(next);
+    setSort("mine");
+  };
+  const nudge = (dir: -1 | 1) => {
+    if (selected.length !== 1) return;
+    applyMyOrder(shiftCard(currentOrder(), visibleHand.map((c) => c.id), selected[0], dir));
+  };
+
+  // Drag a card to a new spot (pointer events, so it works with a finger as well as a mouse).
+  const onCardDown = (e: React.PointerEvent, id: number) => {
+    drag.current = { id, x: e.clientX, y: e.clientY, active: false };
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      /* not all browsers allow capture */
+    }
+  };
+  const onCardMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    if (!d.active) {
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 8) return;
+      d.active = true;
+      setDraggingId(d.id);
+    }
+    const el = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-card-id]") as HTMLElement | null;
+    const target = el ? Number(el.dataset.cardId) : NaN;
+    if (!Number.isNaN(target) && target !== d.id) applyMyOrder(moveCard(currentOrder(), d.id, target));
+  };
+  const onCardUp = (e: React.PointerEvent) => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d) return;
+    if (d.active) setDraggingId(null);
+    else if (e.type === "pointerup") toggle(d.id); // a tap, not a drag
+  };
 
   const byId = useMemo(() => new Map(myHand.map((c) => [c.id, c])), [myHand]);
   const selCards = selected.map((id) => byId.get(id)).filter(Boolean) as Card[];
@@ -266,13 +350,18 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
 
           <div className="flex flex-wrap gap-1.5 justify-center pt-3 min-h-[5.5rem]">
             {visibleHand.map((c) => (
-              <PlayingCard
+              <div
                 key={c.id}
-                card={c}
-                selected={selected.includes(c.id)}
-                dim={!isMyTurn}
-                onClick={() => toggle(c.id)}
-              />
+                data-card-id={c.id}
+                style={{ touchAction: "none" }}
+                className={`cursor-pointer transition-transform ${draggingId === c.id ? "scale-110 z-10 opacity-70" : ""}`}
+                onPointerDown={(e) => onCardDown(e, c.id)}
+                onPointerMove={onCardMove}
+                onPointerUp={onCardUp}
+                onPointerCancel={onCardUp}
+              >
+                <PlayingCard card={c} selected={selected.includes(c.id)} dim={!isMyTurn} />
+              </div>
             ))}
           </div>
 
@@ -323,16 +412,39 @@ export default function GameTable({ state, mySeat, onAction, error, onClearError
 
           <div className="flex justify-center gap-2 text-[11px] text-stone-500">
             <span>Sort:</span>
-            {(["suit", "rank"] as SortMode[]).map((m) => (
+            {(["suit", "rank", "mine"] as SortMode[]).map((m) => (
               <button
                 key={m}
-                onClick={() => setSort(m)}
+                onClick={() => (m === "mine" ? applyMyOrder(currentOrder()) : setSort(m))}
                 className={sort === m ? "text-amber-400 underline" : "hover:text-stone-300"}
               >
                 {m}
               </button>
             ))}
             <span>· Hand: {handValue(myHand)} pts</span>
+          </div>
+          <div className="flex justify-center items-center gap-2 text-[11px] text-stone-500 min-h-[1.75rem]">
+            {selected.length === 1 ? (
+              <>
+                <button
+                  onClick={() => nudge(-1)}
+                  aria-label="Move card left"
+                  className="px-3 py-1 rounded-lg bg-stone-800 text-stone-200 text-sm"
+                >
+                  ◀
+                </button>
+                <span>move card</span>
+                <button
+                  onClick={() => nudge(1)}
+                  aria-label="Move card right"
+                  className="px-3 py-1 rounded-lg bg-stone-800 text-stone-200 text-sm"
+                >
+                  ▶
+                </button>
+              </>
+            ) : (
+              <span>Drag cards to arrange your hand</span>
+            )}
           </div>
         </div>
       )}
