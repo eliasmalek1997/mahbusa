@@ -283,6 +283,13 @@ export default function FourteenRoom() {
   }
 
   return shell(
-    <GameTable state={state} mySeat={seat} onAction={act} error={error} onClearError={() => setError(null)} />
+    <GameTable
+      state={state}
+      mySeat={seat}
+      onAction={act}
+      error={error}
+      onClearError={() => setError(null)}
+      storageKey={`${roomCode}_${seat}`}
+    />
   );
 }
