@@ -42,6 +42,7 @@ export type Phase = "lobby" | "draw" | "play" | "roundOver" | "matchOver";
 export interface TurnInfo {
   takenDiscard: number | null; // id of the card taken from the discard pile this turn (must be melded)
   takenJoker?: number | null;  // id of a joker swapped off the table this turn (must be melded)
+  drawnCard?: number | null;   // id of the card drawn this turn (so the UI can point it out)
   addedToOthers: boolean;      // added a card to a meld laid by another player this turn
   openedThisTurn: boolean;     // made the opening (≥51) meld during this turn
   // Snapshot taken when the play phase starts, so a botched turn can be undone.
